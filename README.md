@@ -1,1 +1,1 @@
-# tutoring-schedule
+# tutoring-schedule planning
