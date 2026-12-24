@@ -39,12 +39,12 @@ function updateUI(user){
     authBar.innerHTML=
       `<span style="font-size:12px;color:#fff;">👤 ${user.displayName||user.email}</span>
        <button onclick="fbSignOut()" style="font-size:11px;padding:4px 10px;border:1px solid rgba(255,255,255,0.4);border-radius:6px;background:rgba(255,255,255,0.15);color:#fff;cursor:pointer;font-family:inherit;">登出</button>`;
-    mainContent.style.display='';
     loginScreen.style.display='none';
     window._loadFromFirestore();
   } else {
     authBar.innerHTML='';
     mainContent.style.display='none';
+    document.getElementById('loadScreen').style.display='none';
     loginScreen.style.display='flex';
   }
 }
@@ -245,6 +245,12 @@ function handleGoogleCredential(response){
     data-shape="rectangular"
     data-logo_alignment="left">
   </div>
+</div>
+
+<!-- 載入中／載入失敗：沒拿到雲端資料前不顯示課表，也不能存檔 -->
+<div id="loadScreen" role="status" style="display:none;flex-direction:column;align-items:center;justify-content:center;min-height:60vh;gap:16px;padding:40px;text-align:center;">
+  <div id="loadMsg"></div>
+  <button id="loadRetry" class="btn btn-primary" style="display:none;" onclick="_loadFromFirestore()">重新載入</button>
 </div>
 
 <div id="mainContent" style="display:none;">
@@ -615,19 +621,32 @@ function fbSignOut(){
 }
 
 // ─── Firestore Load/Save ──────────────────────────────────────────────────────
+// 只有「成功讀到這個帳號的雲端資料」後才等於該帳號 uid；save() 靠它擋住誤覆蓋
+let _loadedUid=null;
+function showLoadScreen(msg,canRetry){
+  document.getElementById('mainContent').style.display='none';
+  document.getElementById('loadScreen').style.display='flex';
+  document.getElementById('loadMsg').textContent=msg;
+  document.getElementById('loadRetry').style.display=canRetry?'':'none';
+}
 window._loadFromFirestore = async function(){
+  const uid=window._currentUser.uid;
+  const stillMe=()=>window._currentUser&&window._currentUser.uid===uid;
+  clearTimeout(_saveTimer);
+  _loadedUid=null;
+  showLoadScreen('課表載入中…',false);
   try {
-    const uid=window._currentUser.uid;
     const snap=await _db.collection('users').doc(uid).get();
-    if(snap.exists){
-      data=migrate(snap.data());
-    } else {
-      data={...DEFAULT_DATA};
-    }
+    if(!stillMe()) return;
+    data=snap.exists?migrate(snap.data()):JSON.parse(JSON.stringify(DEFAULT_DATA));
   } catch(e){
     console.warn('Firestore load failed', e);
-    data={...DEFAULT_DATA};
+    if(stillMe()) showLoadScreen('課表載入失敗，雲端資料沒有被更動。請檢查網路後再試一次。（'+(e.code||e.message)+'）',true);
+    return;
   }
+  _loadedUid=uid;
+  document.getElementById('loadScreen').style.display='none';
+  document.getElementById('mainContent').style.display='';
   renderSchedule();
   updateMakeupBadge();
   document.getElementById('modalVersion').textContent=CURRENT_VERSION;
@@ -638,6 +657,7 @@ function save(){
   if(_saveTimer) clearTimeout(_saveTimer);
   _saveTimer=setTimeout(async ()=>{
     if(!window._currentUser) return;
+    if(_loadedUid!==window._currentUser.uid){ showToast('課表還沒載入成功，這次修改沒有存檔', true); return; }
     try {
       const uid=window._currentUser.uid;
       data.version=CURRENT_VERSION;
